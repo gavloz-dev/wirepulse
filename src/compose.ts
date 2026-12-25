@@ -118,15 +118,29 @@ function parsePortEntryField(port: PendingPort, entry: string): boolean {
 
 function extractHostPort(portSpec: string): string | undefined {
   const withoutProto = portSpec.trim().replace(/\/(tcp|udp|sctp)$/i, "");
-  // Handle IPv6 host binding like [::1]:8080:80
-  const ipv6Match = /^\[[^\]]+\]:([^:]+):[^:]+$/.exec(withoutProto);
-  if (ipv6Match) return ipv6Match[1];
-  const parts = withoutProto.split(":");
-  if (parts.length >= 3) {
-    // e.g. 127.0.0.1:8080:80 -> 8080
-    return parts[parts.length - 2];
+  // Only colons outside Compose interpolation delimit host, published, and target.
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < withoutProto.length; i++) {
+    if (withoutProto[i] === "$" && withoutProto[i + 1] === "{") {
+      depth++;
+      i++;
+    } else if (withoutProto[i] === "}" && depth > 0) {
+      depth--;
+    } else if (withoutProto[i] === ":" && depth === 0) {
+      parts.push(withoutProto.slice(start, i));
+      start = i + 1;
+    }
   }
-  return parts[0] || undefined;
+  parts.push(withoutProto.slice(start));
+  // The penultimate field also handles host bindings such as [::1]:8080:80.
+  const hostPort = parts.length >= 3 ? parts[parts.length - 2] : parts[0];
+  if (!hostPort) return undefined;
+  // Show a literal default, but never read environment variables or evaluate
+  // nested expressions, required-value messages, or escaped dollar signs.
+  const defaultValue = /^\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^{}$]+)\}$/.exec(hostPort);
+  return defaultValue ? defaultValue[1] : hostPort;
 }
 
 /**
